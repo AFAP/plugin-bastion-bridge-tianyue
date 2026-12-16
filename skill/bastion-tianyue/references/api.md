@@ -13,8 +13,8 @@ GET <BASE>/health
 {
   "status": "ok",
   "connected": true,
-  "version": "1.1.0-om6.0.7.0",
-  "bridge_version": "1.1.0",
+  "version": "1.3.0-om6.0.7.0",
+  "bridge_version": "1.3.0",
   "bastion": {"client": "OMClientPlus", "version": "6.0.7.0"}
 }
 ```
@@ -74,16 +74,30 @@ Content-Type: application/json
 
 连接建立时服务端发送 `status`：`{"status": "connected", "ssh_connected": true}`。
 
-## 6. 错误响应
+## 6. 打开本机 FileZilla
+
+```http
+POST <BASE>/open_filezilla
+Content-Type: application/json
+
+{"local_dir": "D:\\work\\target", "remote_path": "/home/ai-deploy/server-aiassistant"}
+```
+
+两个字段都可选；空 body 表示使用桥接器配置的默认目录。成功时返回
+`{"status": "ok", "launched": true, "pid": ..., "endpoint": "...", "username": "...", "url": "sftp://user:***@host:port/..."}`。
+会话未连接、未找到 FileZilla 等失败返回 HTTP 503 与 `{"error": "..."}`。
+
+## 7. 错误响应
 
 ```json
 {"error": "execute failed", "detail": "...", "exception_type": "..."}
 ```
 
-## 7. 接口选择
+## 8. 接口选择
 
 | 场景 | 接口 |
 |---|---|
 | 简单查询 | `POST /execute` |
 | 耗时或持续输出 | `GET /stream` 或 Socket.IO `stream` |
 | 交互输入 | `POST /input` 或 Socket.IO `input` |
+| 打开本机 FileZilla 传文件 | 在控制面板点「立即打开 FileZilla」，或 `POST /open_filezilla` |

@@ -8,6 +8,7 @@
     python bridge.py exec "uname -a" [--timeout 30]
     python bridge.py stream "dmesg | tail -n 5" [--timeout 300]
     python bridge.py input "y\n"
+    python bridge.py filezilla [--local "D:/path"] [--remote "/srv/app"]
 
 退出码：
     0  请求或远端命令成功
@@ -218,6 +219,25 @@ def cmd_input(args: argparse.Namespace) -> int:
     return 0 if status < 400 and body.get("status") == "ok" else 2
 
 
+def cmd_filezilla(args: argparse.Namespace) -> int:
+    """请桥接器用当前会话的隧道地址和凭据打开本机 FileZilla。"""
+    base = resolve_base(args)
+    if not base:
+        return missing_port()
+    url = f"http://{base}/open_filezilla"
+    payload = {}
+    if args.local_dir:
+        payload["local_dir"] = args.local_dir
+    if args.remote_path:
+        payload["remote_path"] = args.remote_path
+    try:
+        status, body = http_json(url, payload, timeout=30)
+    except urllib.error.URLError as exc:
+        return fail(f"桥接器不可达 {url}: {exc}")
+    print(json.dumps(body, ensure_ascii=False))
+    return 0 if status < 400 and body.get("status") == "ok" else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bridge.py",
@@ -245,12 +265,26 @@ def build_parser() -> argparse.ArgumentParser:
     input_parser.add_argument("data", help="要发送的数据")
     input_parser.set_defaults(func=cmd_input)
 
+    filezilla_parser = sub.add_parser("filezilla", help="打开本机 FileZilla")
+    filezilla_parser.add_argument(
+        "--local",
+        dest="local_dir",
+        help="FileZilla 初始本地目录（默认使用桥接器配置）",
+    )
+    filezilla_parser.add_argument(
+        "--remote",
+        dest="remote_path",
+        help="FileZilla 初始远端目录（默认使用桥接器配置）",
+    )
+    filezilla_parser.set_defaults(func=cmd_filezilla)
+
     for subparser in (
         port_parser,
         health_parser,
         exec_parser,
         stream_parser,
         input_parser,
+        filezilla_parser,
     ):
         subparser.add_argument(
             "--base",

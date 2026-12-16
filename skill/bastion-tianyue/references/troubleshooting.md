@@ -5,6 +5,7 @@
 | 现象 | 排查方向 |
 |---|---|
 | `active_port.txt` 不存在 | 桥接器未被唤起；请用户在天玥控制台点击 SSH 资源 |
+| 只有控制面板、没有端口文件 | 双击 EXE 单独打开的面板不会建立 SSH/API；请从天玥点击 SSH 资源 |
 | API 连接被拒 | 重新读取端口文件；端口占用时会从 `8765` 自动顺延 |
 | `/health` 为 `connected: false` | 查看日志末尾的认证、网络或参数解析错误 |
 | `exit_code: -1` | SSH 已断开或未连接；先健康检查，必要时重新连接资源 |
@@ -13,6 +14,8 @@
 | `no acceptable kex algorithm` | 当前版本保留 Paramiko 2.12.0 兼容旧算法；如仍失败，请提交已脱敏日志 |
 | 中文乱码 | 使用 `scripts/bridge.py`，不要在非 UTF-8 终端手工拼请求 |
 | 提示 `SecureCRT工具版本太低` | 客户端版本高于桥接器标注的版本，换用对应 `-om` 版本包 |
+| 需要 FileZilla 但没弹出 | 默认不会自动打开；可在控制面板点「立即打开 FileZilla」，或运行 `bridge.py filezilla` |
+| FileZilla 认证失败 | 确认当前隧道允许额外 SFTP 连接、账号密码有效；必要时设置 `filezilla_include_password: false` 后手工输入 |
 | 杀毒软件报毒 | 校验 Release SHA-256 后按组织流程加白，或使用源码运行 |
 
 ## 日志位置
@@ -42,6 +45,9 @@
 | `keepalive_interval_seconds` | `60` | 空闲多久触发保活 |
 | `keepalive_command` | `ls` | 保活命令，必须无副作用 |
 | `log_level` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
+| `filezilla_auto_open` | `false` | 在控制面板勾选「启用自动打开」后改为 `true` |
+| `filezilla_path` | 空 | FileZilla 可执行文件路径；留空自动探测 |
+| `filezilla_include_password` | `true` | 是否用会话密码自动登录；`false` 时由 FileZilla 提示输入 |
 
 ## 天玥参数适配
 

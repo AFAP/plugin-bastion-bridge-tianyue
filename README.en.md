@@ -20,8 +20,8 @@
 
 | Item | Current value |
 |---|---|
-| Bridge version | `1.1.0` |
-| Full version marker | `1.1.0-om6.0.7.0` |
+| Bridge version | `1.3.0` |
+| Full version marker | `1.3.0-om6.0.7.0` |
 | Supported bastion client | `OMClientPlus 6.0.7.0` |
 | Status | ✅ Verified against the upgraded client |
 
@@ -51,7 +51,7 @@ Confirm the running version in any of these ways:
 - the `version`, `bridge_version`, and `bastion` fields returned by `GET /health`.
 
 After upgrading the bastion client, use a new version number (for example
-`1.2.0-om<new client version>`) and re-verify. Do not point the current build at an unverified client.
+`1.4.0-om<new client version>`) and re-verify. Do not point the current build at an unverified client.
 
 ## 1. Problem solved
 
@@ -63,6 +63,7 @@ This project provides a single-file bridge that can be configured as TianYue's l
 2. Parse the host, port, account, and temporary credential, then connect through Paramiko;
 3. Start an API on the local loopback interface;
 4. Let authorized AI agents or scripts execute commands, consume streaming output, and send interactive input.
+5. Show a graphical control panel for choosing the FileZilla path, toggling automatic opening, and launching local FileZilla manually.
 
 ```text
 ┌────────────────┐ launch + args ┌──────────────────────────┐    SSH    ┌──────────────┐
@@ -81,6 +82,8 @@ This project provides a single-file bridge that can be configured as TianYue's l
 - ✅ **TianYue argument support**: observed SecureCRT session arguments plus GNU options, SSH URLs, and positional input
 - ✅ **Legacy SSH compatibility**: Paramiko 2.12.0 remains compatible with selected older gateways and devices
 - ✅ **Complete local API**: health, one-shot execution, SSE streaming, interactive input, and Socket.IO
+- ✅ **Control panel**: double-click the EXE to open the panel alone; choose the FileZilla path, toggle automatic opening, and open FileZilla manually; session details are shown at the bottom
+- ✅ **FileZilla transfers**: opens the local FileZilla Client with the current session's tunnel endpoint and credentials (not automatic by default), and can also be opened through `POST /open_filezilla`
 - ✅ **Automatic port discovery**: defaults to `8765`, increments when busy, and writes `active_port.txt`
 - ✅ **Connection keepalive**: runs a configurable harmless command after an idle interval
 - ✅ **Readable console**: colored blocks show sanitized launch fields, connection state, commands, exit codes, and server results
@@ -95,6 +98,8 @@ plugin-bastion-bridge-tianyue/
 ├── main.py                         # Entry point: parse, connect, start API
 ├── params.py                       # TianYue/SecureCRT argument parser
 ├── ssh_client.py                   # Paramiko SSH engine
+├── filezilla.py                    # Local FileZilla launcher (reuses the current SFTP tunnel)
+├── panel.py                        # Graphical control panel (Tkinter)
 ├── api_server.py                   # Flask, SSE, and Socket.IO API
 ├── command_guard.py                # Dangerous-command backstop (local, never sent)
 ├── connection.py                   # Connection data model
@@ -178,6 +183,32 @@ The API is ready when it returns `{"status":"ok","connected":true}`. The same re
 `version`, `bridge_version`, and `bastion`, which identify the exact bridge build and the bastion
 client version it was verified against.
 
+### 5.4 Control panel and FileZilla
+
+The bridge includes a graphical control panel. When TianYue launches the bridge, the panel appears
+with the current session details at the bottom. Double-clicking `tianyue_ssh_bridge.exe` opens the
+panel alone: no SSH connection and no local API are created, and the bottom shows "not connected".
+The existing console window remains for logs and AI command previews.
+
+- **FileZilla path**: type a path or click Browse. When empty, common install locations such as
+  `C:\Program Files\FileZilla FTP Client\filezilla.exe` are probed.
+- **Enable automatic opening**: when checked, the next successful SSH connection automatically opens
+  FileZilla with the current session. It is unchecked by default, so nothing opens by itself.
+- **Open FileZilla now**: with an SSH session, starts FileZilla using the current tunnel endpoint,
+  port, account, and password (`sftp://...`). Without a session, it only opens FileZilla's main window.
+- Changes made in the panel are saved automatically to
+  `%LOCALAPPDATA%\sshbridge\TianYueSSHBridge\config.json`; no manual config editing is required.
+- Transfers still use the same authorized SSH session. If an administrator explicitly prohibits
+  file transfers, confirm authorization first; do not use this to bypass management policy.
+- FileZilla opens a second SFTP connection through the same TianYue tunnel using the same
+  credentials. Xshell can run Xftp alongside, so the tunnel usually allows this; if authentication
+  keeps failing, verify the session's concurrency and authorization policy.
+- `POST /open_filezilla` or `bridge.py filezilla` in the DSH skill can still open it on demand;
+  optional `local_dir` and `remote_path` fields in the request body set the initial directories.
+- By default the password is passed to FileZilla in the SFTP URL and is visible in the local process
+  command line. Bridge logs and API responses are masked. Set `filezilla_include_password` to
+  `false` to make FileZilla prompt for the password instead.
+
 ## 6. API quick reference
 
 | Operation | Request |
@@ -186,6 +217,7 @@ client version it was verified against.
 | Execute | `POST /execute` `{"command":"df -h","timeout":30}` |
 | Stream | `GET /stream?command=...` |
 | Interactive input | `POST /input` `{"data":"y\n"}` |
+| Open local FileZilla | `POST /open_filezilla` (optional `local_dir` / `remote_path`) |
 | Socket.IO | Same Origin, default `/socket.io/` path, events `execute` / `stream` / `input` |
 
 `GET /health` response (the version fields are additive; `status` and `connected` are unchanged):
@@ -194,8 +226,8 @@ client version it was verified against.
 {
   "status": "ok",
   "connected": true,
-  "version": "1.1.0-om6.0.7.0",
-  "bridge_version": "1.0.0",
+  "version": "1.3.0-om6.0.7.0",
+  "bridge_version": "1.3.0",
   "bastion": {"client": "OMClientPlus", "version": "6.0.7.0"}
 }
 ```
@@ -216,6 +248,8 @@ See [docs/通用桥接器使用说明.md](docs/通用桥接器使用说明.md) f
 
 Create `%LOCALAPPDATA%\sshbridge\TianYueSSHBridge\config.json` when customization is needed;
 built-in defaults are used when it is absent.
+The FileZilla path and automatic-open switch are normally changed in the control panel and saved
+automatically; advanced keys such as `filezilla_include_password` can still be set in the file.
 
 | Key | Default | Description |
 |---|---|---|
@@ -233,6 +267,11 @@ built-in defaults are used when it is absent.
 | `console_verbose` | `false` | Also show detailed INFO/DEBUG technical records in the console |
 | `console_output_limit` | `12000` | Per-command or output-field preview limit; full API responses are unaffected |
 | `dangerous_command_guard_enabled` | `true` | Local dangerous-command backstop (on by default); rules live in `command_guard.py` |
+| `filezilla_auto_open` | `false` | Set to `true` when "Enable automatic opening" is checked in the panel; opens FileZilla after the SSH connection succeeds |
+| `filezilla_path` | empty | Full path to the FileZilla executable; when empty, common install locations are probed |
+| `filezilla_local_dir` | empty | Initial FileZilla local directory; empty leaves FileZilla's own default |
+| `filezilla_remote_path` | empty | Initial FileZilla remote directory; empty means `/` |
+| `filezilla_include_password` | `true` | Pass the session password to FileZilla for automatic login; `false` makes FileZilla prompt |
 
 ## 8. Logs and troubleshooting
 
@@ -250,6 +289,10 @@ metadata such as lengths, exit codes, and connection status.
 | `connected: false` | Inspect authentication, network, or parsing errors in the log |
 | `exit_code: -1` | SSH is unavailable or disconnected; run health again |
 | `exit_code: 126` | Blocked by the local dangerous-command backstop and **never sent**; ask an authorized operator to run it manually if truly needed |
+| FileZilla did not open automatically | Automatic opening is off by default; check "Enable automatic opening" in the panel, or click "Open FileZilla now" / call `POST /open_filezilla` |
+| Control panel did not appear | Check the log for a Control panel error; when Tk is unavailable the bridge falls back to console mode and keeps serving the API |
+| FileZilla authentication fails | Confirm the TianYue tunnel allows another SFTP connection and the credentials are valid; try `filezilla_include_password: false` and enter the password manually |
+| FileZilla asks for the host key | The local tunnel exposes the target host key; confirm it belongs to the target server before accepting |
 | Antivirus warning | Verify SHA-256 and follow organizational allowlisting, or run from source |
 
 ## 9. Security and compliance
@@ -261,6 +304,12 @@ metadata such as lengths, exit codes, and connection status.
   best-effort backstop, **not a sandbox**: authorization and bastion auditing remain the boundary.
 - The console can display sensitive server output. Close it after use and do not share screenshots containing business data.
 - The first connection automatically accepts the host key. Confirm this meets your security baseline.
+- FileZilla is not opened automatically by default. Once "Enable automatic opening" is checked, the
+  session password is passed to FileZilla on its command line when connecting. Logs and API responses
+  are masked, but local process listings can briefly see it. Set `filezilla_include_password: false`
+  if that exposure is unacceptable.
+- The control panel only stores the FileZilla path and the automatic-open switch in `config.json`; it
+  never writes the session password there.
 - See [SECURITY.md](SECURITY.md) for the full risk and hardening guidance.
 
 ## 10. FAQ
@@ -268,10 +317,20 @@ metadata such as lengths, exit codes, and connection status.
 **Q: What is the default port?** `8765`. If it is busy, the bridge increments it; trust `active_port.txt`.
 
 **Q: Which TianYue versions are supported?** This build is verified against `OMClientPlus 6.0.7.0`
-(version marker `1.1.0-om6.0.7.0`); for the older `6.0.4.16603` client use the
+(version marker `1.3.0-om6.0.7.0`); for the older `6.0.4.16603` client use the
 `1.0.0-om6.0.4.16603` package. The parser implements the SecureCRT session style the client
 produces and several generic formats. Other client versions need re-verification and their own
 version marker.
+
+**Q: FileZilla is not offered as a tool in TianYue. How can the bridge open it?** The bridge only
+consumes the SSH session parameters that TianYue passes to it, then starts local FileZilla with the
+same tunnel endpoint and credentials. FileZilla is a child process of the bridge, so TianYue does not
+need to expose a FileZilla icon; the session must allow one more SFTP connection.
+
+**Q: Why is there no connection information after double-clicking the EXE?** Without TianYue arguments
+there is no session, so the bridge only opens the control panel: no SSH connection and no local API
+are created. The bottom shows "not connected"; the panel can still change FileZilla settings and open
+the FileZilla main window.
 
 **Q: Is DeepSeek Harness required?** No. Any AI agent or script that can access the local HTTP API can integrate.
 
@@ -290,8 +349,10 @@ python -m PyInstaller tianyue_ssh_bridge.spec --clean --noconfirm
 
 The result is `dist\tianyue_ssh_bridge.exe`, which Git ignores. `--version` must print the same
 bridge and bastion versions as [version.py](version.py).
+The build also bundles Python's built-in Tkinter (for the control panel); use the official Windows
+Python distribution that includes Tk.
 
-CI flow: push a `v*` tag (for example `v1.1.0-om6.0.7.0`, matching `VERSION` in `version.py`) →
+CI flow: push a `v*` tag (for example `v1.3.0-om6.0.7.0`, matching `VERSION` in `version.py`) →
 install pinned dependencies on a Windows runner → build with PyInstaller → generate SHA-256 →
 publish a GitHub Release. `workflow_dispatch` supports a build without a tag.
 

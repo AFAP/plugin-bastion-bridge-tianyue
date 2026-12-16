@@ -53,6 +53,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "console_log": True,
     "console_verbose": False,
     "console_output_limit": 12000,
+    # FileZilla (SFTP) launcher: reuse this session's local tunnel endpoint and
+    # credentials.  Empty filezilla_path / local_dir / remote_path means
+    # auto-detect the executable and use FileZilla's own defaults.
+    "filezilla_auto_open": False,
+    "filezilla_path": "",
+    "filezilla_local_dir": "",
+    "filezilla_remote_path": "",
+    # The password is passed through the SFTP URL for automatic login.  Set to
+    # false to keep it out of the local process command line (FileZilla asks).
+    "filezilla_include_password": True,
 }
 
 
@@ -139,6 +149,53 @@ def save_config(config: Dict[str, Any], config_path: Optional[Path] = None) -> b
         return False
 
 
+def update_user_config(
+    updates: Dict[str, Any], config_path: Optional[Path] = None
+) -> bool:
+    """Update selected keys in the user's JSON config.
+
+    Only the raw user file is touched: defaults are not materialized and
+    ``%VAR%`` placeholders are not expanded.  The config file is the place the
+    control panel uses to persist FileZilla settings, so unrelated keys written
+    by the user must survive.
+    """
+    path = config_path or get_config_path()
+    user_config: Dict[str, Any] = {}
+
+    if path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                loaded = json.load(handle)
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.error("Failed to read config %s for update: %s", path, exc)
+            return False
+        if not isinstance(loaded, dict):
+            logger.error(
+                "Config file %s did not contain a JSON object; refusing to update it.",
+                path,
+            )
+            return False
+        user_config = loaded
+
+    user_config.update(updates)
+    return save_config(user_config, path)
+
+
 def get_config_value(config: Dict[str, Any], key: str, default: Any = None) -> Any:
     """Return a configuration value, falling back to ``default`` if missing."""
     return config.get(key, default)
+
+
+def as_bool(value: Any, default: bool = False) -> bool:
+    """Interpret JSON/config booleans, including common string spellings."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+    return default

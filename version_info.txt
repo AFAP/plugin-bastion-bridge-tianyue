@@ -30,7 +30,7 @@ VSVersionInfo(
         StringTable(
           '040904B0',
           [
-            StringStruct('CompanyName', 'plugin-bastion-bridge-tianyue'),
+            StringStruct('CompanyName', 'AtomPower'),
             StringStruct('FileDescription', 'TianYue Bastion SSH Bridge'),
             StringStruct('FileVersion', '9.0.0.0'),
             StringStruct('InternalName', 'tianyue_ssh_bridge'),

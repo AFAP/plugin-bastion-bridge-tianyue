@@ -19,6 +19,7 @@ import json
 import re
 import socket
 import sys
+import threading
 import time
 import traceback
 import warnings
@@ -35,7 +36,8 @@ except ImportError:
 
 from command_guard import CommandGuard
 from connection import ConnectionParams
-from config import load_config
+from config import as_bool, load_config
+from filezilla import FileZillaLaunchError, FileZillaLauncher
 from logger import (
     get_app_dir,
     get_log_path,
@@ -223,12 +225,14 @@ def _display_connection_params(params: ConnectionParams) -> None:
     log_blank_line()
 
 
-def _display_api_endpoint(host: str, port: int) -> None:
+def _display_api_endpoint(host: str, port: int, filezilla_available: bool = False) -> None:
     """Show the local endpoint and useful discovery locations."""
     endpoint = f"http://{host}:{port}"
     log_console("✓ 本地桥接 API 已配置")
     log_console("    服务地址   : %s", endpoint)
     log_console("    健康检查   : %s/health", endpoint)
+    if filezilla_available:
+        log_console("    打开 FileZilla : POST %s/open_filezilla", endpoint)
     log_console("    端口文件   : %s", get_app_dir() / "active_port.txt")
     log_console("    文件日志   : %s", get_log_path())
     log_console("    当前状态   : 等待 AI 或脚本发送指令")
@@ -306,6 +310,50 @@ def connect_with_retries(
     return False
 
 
+def _auto_open_filezilla(launcher: FileZillaLauncher) -> None:
+    """Open FileZilla once after the SSH tunnel is established.
+
+    A missing/unlaunchable FileZilla must never stop the bridge or its API.
+    """
+    try:
+        result = launcher.launch()
+    except FileZillaLaunchError as exc:
+        logger.warning("FileZilla auto-open failed: %s", exc)
+        log_console("! 自动打开 FileZilla 失败 | %s", exc, level=30)
+        return
+    except Exception as exc:  # noqa: BLE001 - never break the bridge
+        logger.exception("Unexpected error while opening FileZilla: %s", exc)
+        log_console("! 自动打开 FileZilla 失败 | %s", exc, level=30)
+        return
+    log_console(
+        "✓ 已自动打开本机 FileZilla | %s@%s",
+        result.get("username") or "?",
+        result.get("endpoint") or "?",
+    )
+    log_blank_line()
+
+
+def _run_standalone_panel(config: Dict[str, Any]) -> int:
+    """Open the control panel by itself (double-click / no gateway args)."""
+    try:
+        from panel import ControlPanel
+
+        ControlPanel(config_values=config).run()
+    except Exception as exc:  # noqa: BLE001 - report instead of silent exit
+        logger.exception("Control panel failed: %s", exc)
+        log_console("! 控制面板启动失败 | %s", exc, level=40)
+        return 1
+    return 0
+
+
+def _run_api_server(**kwargs: Any) -> None:
+    """Thread target around ``start_api`` so API failures are logged."""
+    try:
+        start_api(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("API server exited with error: %s", exc)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Application entry point."""
     if argv is None:
@@ -339,6 +387,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     global logger
     logger = get_logger(__name__)
+
+    # No gateway arguments means the EXE was opened by itself (for example by
+    # double-clicking it).  Show the control panel only: no SSH connection and
+    # no local API should be created in this mode.
+    if not argv:
+        logger.info("No gateway arguments; opening standalone control panel")
+        return _run_standalone_panel(config)
 
     # 内部危险操作兜底：桥接器与 API 共用同一实例（见 command_guard.py）。
     command_guard = CommandGuard.from_config(config)
@@ -379,6 +434,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # Bridge and connect.
     bridge: Optional[SSHBridge] = None
+    filezilla_launcher: Optional[FileZillaLauncher] = None
+    connected = False
     if params is not None:
         try:
             bridge = SSHBridge(
@@ -401,6 +458,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:
             logger.exception("Unexpected error creating SSH bridge: %s", exc)
             bridge = None
+            connected = False
+
+        if connected:
+            try:
+                filezilla_launcher = FileZillaLauncher(
+                    params,
+                    executable_path=config.get("filezilla_path", ""),
+                    local_dir=config.get("filezilla_local_dir", ""),
+                    remote_path=config.get("filezilla_remote_path", ""),
+                    include_password=as_bool(
+                        config.get("filezilla_include_password"), True
+                    ),
+                )
+                if as_bool(config.get("filezilla_auto_open"), False):
+                    _auto_open_filezilla(filezilla_launcher)
+            except Exception as exc:  # noqa: BLE001 - FileZilla is optional
+                logger.warning("FileZilla setup failed: %s", exc)
+                filezilla_launcher = None
 
     if bridge is None:
         # Create a dummy bridge so the API can still expose /health diagnostics.
@@ -416,7 +491,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         log_console("! 当前为诊断模式：未建立目标 SSH 连接", level=30)
         log_blank_line()
 
-    # Start the local API server (blocks until the process is killed).
+    # Choose the local API endpoint.
     api_host = str(config["api_host"])
     desired_api_port = int(config["api_port"])
     api_port = _find_available_port(api_host, desired_api_port)
@@ -438,19 +513,62 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:
         logger.warning("Could not write active port file: %s", exc)
 
+    api_kwargs: Dict[str, Any] = {
+        "bridge": bridge,
+        "host": api_host,
+        "port": api_port,
+        "console_output_limit": int(config.get("console_output_limit", 12000)),
+        "command_guard": command_guard,
+        "filezilla_launcher": filezilla_launcher,
+    }
     try:
-        _display_api_endpoint(api_host, api_port)
-        start_api(
-            bridge,
-            host=api_host,
-            port=api_port,
-            console_output_limit=int(config.get("console_output_limit", 12000)),
-            command_guard=command_guard,
+        from panel import ControlPanel
+    except Exception as exc:  # noqa: BLE001 - console mode remains usable
+        logger.warning("Control panel unavailable; using console mode: %s", exc)
+        ControlPanel = None  # type: ignore[assignment]
+
+    try:
+        _display_api_endpoint(
+            api_host,
+            api_port,
+            filezilla_available=filezilla_launcher is not None,
         )
+
+        panel = None
+        if ControlPanel is not None:
+            try:
+                panel = ControlPanel(
+                    config_values=config,
+                    params=params,
+                    connected=connected,
+                    connection_check=(
+                        bridge.is_connected if params is not None else None
+                    ),
+                    filezilla_launcher=filezilla_launcher,
+                    api_endpoint=f"{api_host}:{api_port}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Control panel could not start: %s", exc)
+                log_console("! 控制面板启动失败，改用控制台模式 | %s", exc, level=30)
+                panel = None
+
+        if panel is None:
+            # Legacy/fallback mode: the API server blocks the main thread.
+            start_api(**api_kwargs)
+        else:
+            # The API owns a background thread while Tk owns the main thread.
+            api_thread = threading.Thread(
+                target=_run_api_server,
+                kwargs=api_kwargs,
+                daemon=True,
+                name="BridgeAPI",
+            )
+            api_thread.start()
+            panel.run()
     except KeyboardInterrupt:
         logger.info("Interrupted by user, shutting down")
     except Exception as exc:
-        logger.exception("API server exited with error: %s", exc)
+        logger.exception("Bridge UI/API exited with error: %s", exc)
         return 1
     finally:
         try:

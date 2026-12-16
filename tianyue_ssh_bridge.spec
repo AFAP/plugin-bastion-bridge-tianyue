@@ -7,7 +7,8 @@ Windows executable file. It assumes the following source modules are present
 in the same directory:
 
     connection.py, params.py, config.py, logger.py, version.py,
-    command_guard.py, ssh_client.py, api_server.py, main.py, requirements.txt
+    command_guard.py, ssh_client.py, filezilla.py, panel.py, api_server.py,
+    main.py, requirements.txt
 
 The output filename is intentionally ASCII (tianyue_ssh_bridge.exe) to avoid
 batch-file and command-line encoding issues on Windows. Users may rename the
@@ -45,6 +46,12 @@ analysis = Analysis(
         "flask_socketio",
         "engineio",
         "engineio.async_drivers.threading",
+        # Control panel (Tk is imported lazily from main)
+        "panel",
+        "tkinter",
+        "tkinter.ttk",
+        "tkinter.filedialog",
+        "tkinter.messagebox",
         # Common transitive dependencies
         "cryptography",
         "bcrypt",
@@ -72,7 +79,6 @@ analysis = Analysis(
         "PyQt6",
         "PySide2",
         "PySide6",
-        "tkinter",
         "scipy",
     ],
     win_no_prefer_redirects=False,

@@ -34,6 +34,7 @@ from command_guard import (
     build_blocked_result,
 )
 from connection import ConnectionParams
+from filezilla import FileZillaLaunchError, FileZillaLauncher
 from logger import get_logger, log_blank_line, log_console
 from ssh_client import SSHBridge
 from version import health_fields
@@ -75,9 +76,13 @@ class BridgeAPI:
         bridge: SSHBridge,
         console_output_limit: int = 12000,
         command_guard: Optional[CommandGuard] = None,
+        filezilla_launcher: Optional[FileZillaLauncher] = None,
     ) -> None:
         self.bridge: SSHBridge = bridge
         self.console_output_limit = max(256, int(console_output_limit))
+        # Reuses this session's tunnel endpoint/credentials to start the local
+        # FileZilla SFTP client on demand.  None in diagnostic mode.
+        self.filezilla_launcher: Optional[FileZillaLauncher] = filezilla_launcher
         # 危险操作兜底：与 SSHBridge 共用同一实例，各入口判定结果一致。
         self.command_guard: CommandGuard = (
             command_guard if command_guard is not None else CommandGuard.default()
@@ -355,6 +360,62 @@ class BridgeAPI:
             if not ok:
                 return jsonify({"error": message}), 503
             return jsonify({"status": "ok", "message": message})
+
+        @self.app.route("/open_filezilla", methods=["POST"])
+        def open_filezilla_route() -> Response:
+            if self.filezilla_launcher is None:
+                return jsonify({"error": "当前没有可用于 FileZilla 的 SSH 会话"}), 503
+
+            payload: Dict[str, Any] = {}
+            if request.get_data(cache=True):
+                payload, error = self._read_json_body(request)
+                if error:
+                    logger.warning("/open_filezilla bad payload: %s", error)
+                    return jsonify({"error": error}), 400
+                if not isinstance(payload, dict):
+                    return jsonify({"error": "JSON body must be an object"}), 400
+
+            local_dir = payload.get("local_dir")
+            remote_path = payload.get("remote_path")
+            if local_dir is not None and not isinstance(local_dir, str):
+                return jsonify({"error": "missing or invalid 'local_dir' field"}), 400
+            if remote_path is not None and not isinstance(remote_path, str):
+                return jsonify({"error": "missing or invalid 'remote_path' field"}), 400
+
+            logger.info(
+                "/open_filezilla requested local_dir=%s remote_path=%s",
+                local_dir or "(default)",
+                remote_path or "(default)",
+            )
+            try:
+                result = self.filezilla_launcher.launch(
+                    local_dir=local_dir,
+                    remote_path=remote_path,
+                )
+            except FileZillaLaunchError as exc:
+                logger.warning("/open_filezilla failed: %s", exc)
+                log_blank_line()
+                log_console("! 未能打开 FileZilla | %s", exc, level=30)
+                log_blank_line()
+                return jsonify({"error": str(exc)}), 503
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.exception("/open_filezilla failed: %s", exc)
+                return jsonify(self._error_payload("open FileZilla failed", exc)), 500
+
+            logger.info(
+                "/open_filezilla launched pid=%s endpoint=%s",
+                result.get("pid"),
+                result.get("endpoint"),
+            )
+            log_blank_line()
+            log_console(
+                "✓ 已打开本机 FileZilla | %s@%s | 进程 %s",
+                result.get("username") or "?",
+                result.get("endpoint") or "?",
+                result.get("pid", "?"),
+            )
+            log_blank_line()
+            return jsonify(result)
 
     # ------------------------------------------------------------------
     # Socket.IO events
@@ -648,6 +709,7 @@ def start_api(
     port: int = 8765,
     console_output_limit: int = 12000,
     command_guard: Optional[CommandGuard] = None,
+    filezilla_launcher: Optional[FileZillaLauncher] = None,
 ) -> None:
     """Public entry point used by ``main.py``.
 
@@ -658,10 +720,13 @@ def start_api(
         console_output_limit: Maximum command/output characters shown per block.
         command_guard: Dangerous-command guard shared with the bridge.  Defaults
             to the built-in rules when omitted.
+        filezilla_launcher: Optional launcher used by ``POST /open_filezilla`` to
+            start the local FileZilla Client with this session's credentials.
     """
     api = BridgeAPI(
         bridge,
         console_output_limit=console_output_limit,
         command_guard=command_guard,
+        filezilla_launcher=filezilla_launcher,
     )
     api.run(host=host, port=port)
