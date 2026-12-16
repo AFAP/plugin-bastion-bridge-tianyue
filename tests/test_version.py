@@ -1,6 +1,9 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 
 import api_server
+import main
 import version
 
 
@@ -33,6 +36,15 @@ class VersionMarkerTests(unittest.TestCase):
         text = "\n".join(version.version_lines())
         self.assertIn(version.VERSION, text)
         self.assertIn(version.BASTION_TARGET, text)
+
+    def test_version_cli_writes_to_the_current_stdout(self):
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            main.print_version()
+
+        self.assertIn(version.VERSION, output.getvalue())
+        self.assertIn("天玥堡垒机 SSH 桥接器", output.getvalue())
 
 
 if __name__ == "__main__":

@@ -20,8 +20,8 @@
 
 | 项目 | 当前值 |
 |---|---|
-| 桥接器版本 | `1.3.0` |
-| 完整版本号 | `1.3.0-om6.0.7.0` |
+| 桥接器版本 | `1.4.0` |
+| 完整版本号 | `1.4.0-om6.0.7.0` |
 | 适用堡垒机客户端 | `OMClientPlus 6.0.7.0` |
 | 状态 | ✅ 已在升级后的客户端上验证通过 |
 
@@ -39,16 +39,18 @@ SecureCRT工具版本太低，请升级到6.X及以上版本。
 
 PyInstaller 默认不写 Windows 版本资源，读到的是 `0.0.0.0`，所以会话根本不会启动。
 本项目通过 [version_info.txt](version_info.txt) 给 EXE 写入 `9.0.0.0` 的版本资源来满足该
-校验；桥接器本身仍是用 Paramiko 直连 SSH，**真实版本号以上面的表格、控制台横幅和
-`/health` 为准**。若客户端将来提高最低版本要求，只需改 `version_info.txt`。
+校验；桥接器本身仍是用 Paramiko 直连 SSH，**真实版本号以上面的表格、主窗口日志区和
+`/health` 为准**。因此 Windows 文件属性里的“文件版本/产品版本”会显示 `9.0.0.0`，这是
+兼容校验用的值，不要改成桥接器版本（如 `1.4.0`），否则可能被天玥判定为 SecureCRT 工具
+版本过低。若客户端将来提高最低版本要求，只需改 `version_info.txt`。
 
 运行时可用以下任一方式确认当前版本：
 
-- 控制台启动横幅（显示桥接器版本与适用堡垒机版本）；
-- `tianyue_ssh_bridge.exe --version`；
+- 主窗口日志区中的启动信息（显示桥接器版本与适用堡垒机版本）；
+- 主窗口标题中的桥接器版本；
 - `GET /health` 返回的 `version`、`bridge_version` 与 `bastion` 字段。
 
-堡垒机客户端升级后，请新建版本号（例如 `1.4.0-om<新客户端版本>`）并重新验证，
+堡垒机客户端升级后，请新建版本号（例如 `1.5.0-om<新客户端版本>`）并重新验证，
 不要把当前版本直接用于未验证的客户端。
 
 ## 1. 它解决了什么问题
@@ -61,6 +63,7 @@ AI 难以稳定发送命令并获得结构化结果。本项目提供一个可�
 3. 在本机回环地址启动 API；
 4. 让获授权的 AI 或脚本执行命令、查看流式输出并发送交互输入。
 5. 同时显示图形化控制面板；在面板上选择 FileZilla 路径、启用自动打开或手动打开本机 FileZilla。
+6. 所有运行日志与 AI 指令预览都集中在主窗口底部的黑色日志区，不再弹出独立 CMD 控制台。
 
 ```text
 ┌──────────────┐   唤起并传参   ┌──────────────────────────┐    SSH    ┌──────────────┐
@@ -79,13 +82,13 @@ AI 难以稳定发送命令并获得结构化结果。本项目提供一个可�
 - ✅ **天玥参数适配**：支持已观察到的 SecureCRT 会话参数，以及 GNU 参数、SSH URL、位置参数
 - ✅ **旧 SSH 算法兼容**：锁定 Paramiko 2.12.0，兼容部分旧堡垒机与网络设备
 - ✅ **完整本地接口**：健康检查、单次执行、SSE 流式输出、交互输入与 Socket.IO
-- ✅ **图形化控制面板**：双击 EXE 可单独打开面板；顶部选择 FileZilla 路径、勾选是否自动打开、手动打开 FileZilla；底部显示当前会话连接信息
+- ✅ **图形化控制面板**：双击 EXE 可单独打开面板；顶部左右两列分别放 FileZilla 设置和连接信息，版本号紧跟内嵌标题
 - ✅ **FileZilla 文件传输**：用当前会话的本地隧道地址与凭据打开本机 FileZilla（默认不自动弹窗），也可通过 `POST /open_filezilla` 按需打开
+- ✅ **单窗口内置日志**：去掉独立 CMD 控制台；启动日志、AI 指令预览和 Flask/Werkzeug 输出统一进入底部黑色日志区，恢复彩色显示，支持字号放大与一键展开/还原
 - ✅ **端口自动发现**：默认 `8765`，占用时顺延并写入 `active_port.txt`
 - ✅ **连接保活**：空闲时执行可配置的无害命令，降低会话超时概率
-- ✅ **直观控制台**：彩色展示脱敏后的启动参数、连接状态、收到的指令、退出码与服务器返回
 - ✅ **危险操作兜底**：命中高危指令时**不下发到目标服务器**，各入口统一返回提示与 `exit_code: 126`
-- ✅ **安全默认**：仅监听 `127.0.0.1`；命令与返回正文只在当前控制台预览，不写入日志文件
+- ✅ **安全默认**：仅监听 `127.0.0.1`；命令与返回正文只在主窗口日志区预览，不写入日志文件
 - ✅ **自动发布**：tag 触发 GitHub Actions 构建、校验和生成与 Release 发布
 
 ## 3. 目录结构
@@ -96,7 +99,8 @@ plugin-bastion-bridge-tianyue/
 ├── params.py                       # 天玥/SecureCRT 参数解析
 ├── ssh_client.py                   # Paramiko SSH 引擎
 ├── filezilla.py                    # 本机 FileZilla 启动器（复用当前 SFTP 隧道）
-├── panel.py                        # 图形化控制面板（Tkinter）
+├── panel.py                        # 图形化控制面板（Tkinter，含黑色日志区）
+├── ui_log.py                       # 线程安全的 GUI 日志采集通道
 ├── api_server.py                   # Flask、SSE 与 Socket.IO API
 ├── command_guard.py                # 危险操作兜底（本地拦截，不下发）
 ├── connection.py                   # 连接参数数据类
@@ -182,9 +186,9 @@ curl http://127.0.0.1:8765/health
 
 ### 5.4 用控制面板设置和打开 FileZilla
 
-桥接器带有一个图形化控制面板。天玥拉起桥接器时，面板会自动出现，底部显示本次会话信息；
-直接双击 `tianyue_ssh_bridge.exe` 时，面板会单独打开，不建立 SSH 连接和本地 API，底部显示
-未连接。现有的控制台窗口仍保留用于日志和 AI 指令预览。
+桥接器带有一个图形化控制面板。天玥拉起桥接器时，面板会自动出现，右侧显示本次会话信息；
+直接双击 `tianyue_ssh_bridge.exe` 时，面板会单独打开，不建立 SSH 连接和本地 API，右侧显示
+未连接。主窗口底部还有一块黑色「运行日志」区，详见 5.5。
 
 - **FileZilla 路径**：直接输入或点「浏览…」选择 `filezilla.exe`；留空时自动探测常见安装
   位置（如 `C:\Program Files\FileZilla FTP Client\filezilla.exe`）。
@@ -213,6 +217,18 @@ Content-Type: application/json
   `filezilla_include_password` 设为 `false`，FileZilla 会提示输入密码。
 - FileZilla 命令行 URL 与目录参数含义见 [官方文档](https://wiki.filezilla-project.org/Command-line_arguments_(Client))。
 
+### 5.5 单窗口与运行日志
+
+`1.4.0` 起 EXE 是窗口化程序，不再打开独立的 CMD 控制台。启动参数、连接状态、AI 指令与
+服务器返回预览，以及 Flask/Werkzeug 的启动与请求日志，都显示在主窗口底部的黑色
+「运行日志」区。版本号显示在顶部标题后；FileZilla 设置与连接信息在顶部左右两列显示。
+日志区保留原控制台的彩色样式，默认字号更大；点「放大日志」会隐藏顶部设置区并将日志字号
+进一步放大，点「还原」或按 `Esc` 恢复布局；「清空日志」用于清空窗口里的日志内容。
+
+- 日志区的显示范围仍受 `console_log`、`console_verbose`、`console_output_limit` 控制。
+- 完整运行日志仍写入 `%LOCALAPPDATA%\sshbridge\TianYueSSHBridge\logs\bridge.log`；
+  命令和返回正文只显示在窗口日志区，不写入日志文件。
+
 ## 6. API 速查
 
 | 操作 | 请求 |
@@ -230,8 +246,8 @@ Content-Type: application/json
 {
   "status": "ok",
   "connected": true,
-  "version": "1.3.0-om6.0.7.0",
-  "bridge_version": "1.3.0",
+  "version": "1.4.0-om6.0.7.0",
+  "bridge_version": "1.4.0",
   "bastion": {"client": "OMClientPlus", "version": "6.0.7.0"}
 }
 ```
@@ -266,9 +282,9 @@ FileZilla 路径和自动打开开关可直接在控制面板中修改并自动�
 | `keepalive_interval_seconds` | `60` | 触发保活前的空闲秒数 |
 | `keepalive_command` | `ls` | 保活命令，必须无副作用 |
 | `log_level` | `INFO` | 日志级别 |
-| `console_log` | `true` | 是否显示彩色控制台状态、指令与返回预览 |
-| `console_verbose` | `false` | 是否在控制台同时显示详细 INFO/DEBUG 技术日志 |
-| `console_output_limit` | `12000` | 单个指令或输出字段的控制台预览上限；不影响 API 返回的完整数据 |
+| `console_log` | `true` | 是否在主窗口日志区显示状态、指令与返回预览（配置键名保留旧称） |
+| `console_verbose` | `false` | 是否在主窗口日志区同时显示详细 INFO/DEBUG 技术日志 |
+| `console_output_limit` | `12000` | 单个指令或输出字段的窗口日志预览上限；不影响 API 返回的完整数据 |
 | `dangerous_command_guard_enabled` | `true` | 本地危险操作兜底开关，默认开启；规则细节见 `command_guard.py` |
 | `filezilla_auto_open` | `false` | 在面板勾选「启用自动打开」后会改为 `true`；SSH 建连成功后自动打开 FileZilla |
 | `filezilla_path` | 空 | FileZilla 可执行文件完整路径；留空自动探测常见安装位置 |
@@ -280,9 +296,9 @@ FileZilla 路径和自动打开开关可直接在控制面板中修改并自动�
 
 日志位置：`%LOCALAPPDATA%\sshbridge\TianYueSSHBridge\logs\bridge.log`。
 
-控制台用 `>>>` 标识收到的参数或指令，用 `<<<` 标识服务器返回，并展示来源、耗时、
-退出码以及 stdout/stderr 字符数。密码和交互输入正文始终隐藏；指令与返回正文仅显示在
-当前控制台，`bridge.log` 仍只记录长度、退出码和连接状态等元数据。
+主窗口底部的日志区用 `>>>` 标识收到的参数或指令，用 `<<<` 标识服务器返回，并展示来源、
+耗时、退出码以及 stdout/stderr 字符数。密码和交互输入正文始终隐藏；指令与返回正文仅显示在
+当前窗口日志区，`bridge.log` 仍只记录长度、退出码和连接状态等元数据。
 
 | 现象 | 排查方向 |
 |---|---|
@@ -292,7 +308,7 @@ FileZilla 路径和自动打开开关可直接在控制面板中修改并自动�
 | `exit_code: -1` | SSH 未连接或已断开，重新健康检查 |
 | `exit_code: 126` | 命中本地危险操作兜底，命令**未下发**；如确需执行请由授权人员手动完成 |
 | 未自动打开 FileZilla | 默认不会自动打开；在面板勾选「启用自动打开」，或直接点「立即打开 FileZilla」/调用 `POST /open_filezilla` |
-| 控制面板没有出现 | 查看日志中的 Control panel 错误；Tk 不可用时桥接器会自动退回控制台模式并继续提供 API |
+| 控制面板没有出现 | 查看日志中的 Control panel 错误；Tk 不可用时退回无界面 API 模式（日志写入 bridge.log） |
 | FileZilla 认证失败 | 确认当前天玥隧道允许额外 SFTP 连接、账号密码有效；必要时设置 `filezilla_include_password: false` 后手工输入 |
 | FileZilla 提示未知主机密钥 | 本地隧道端口会对应目标主机密钥；确认属于目标服务器后再接受 |
 | 杀毒软件误报 | 核对 SHA-256 后按组织流程处理，或从源码运行 |
@@ -304,7 +320,7 @@ FileZilla 路径和自动打开开关可直接在控制面板中修改并自动�
 - 密码只存在于进程内存；参数会脱敏，命令与输出正文不写入日志文件。
 - 桥接器会对部分高危指令做**本地拦截**（不下发、返回 `exit_code: 126`）。这是尽力而为
   的兜底，**不是沙箱**：不要据此放宽授权边界，安全边界仍是操作授权与堡垒机审计。
-- 控制台可能展示服务器业务输出；操作结束后请关闭窗口，不要截图或转发敏感内容。
+- 主窗口日志区可能展示服务器业务输出；操作结束后请关闭窗口，不要截图或转发敏感内容。
 - 主机密钥首次连接使用自动接受策略，请确认符合组织安全基线。
 - 默认不自动打开 FileZilla。在面板勾选「启用自动打开」后，建连时密码会通过 FileZilla
   命令行传入；桥接器日志和 API 返回已脱敏，但本机进程列表可短暂看到。对进程可见性敏感时请设置
@@ -317,7 +333,7 @@ FileZilla 路径和自动打开开关可直接在控制面板中修改并自动�
 **Q：默认端口是多少？** `8765`。端口占用时自动顺延，以 `active_port.txt` 为准。
 
 **Q：支持哪些天玥版本？** 当前版本已在 `OMClientPlus 6.0.7.0` 上验证通过，版本标记
-`1.3.0-om6.0.7.0`；旧客户端 `6.0.4.16603` 请使用 `1.0.0-om6.0.4.16603` 包。解析器按客户
+`1.4.0-om6.0.7.0`；旧客户端 `6.0.4.16603` 请使用 `1.0.0-om6.0.4.16603` 包。解析器按客户
 端传出的 SecureCRT 会话风格实现，同时兼容多种通用格式；其他客户端版本需重新验证后再标注
 对应版本号。
 
@@ -326,7 +342,7 @@ FileZilla 路径和自动打开开关可直接在控制面板中修改并自动�
 的子进程，不需要天玥在工具列表里提供图标；前提是该会话允许再建立一条 SFTP 连接。
 
 **Q：双击 EXE 为什么没有连接信息？** 直接双击时没有天玥会话，桥接器只打开控制面板，
-不会建立 SSH 连接或本地 API。面板底部会显示“未连接（单独打开）”；此时仍可设置
+不会建立 SSH 连接或本地 API。面板右侧会显示“未连接（单独打开）”；此时仍可设置
 FileZilla 路径和自动打开开关，或打开 FileZilla 主界面。
 
 **Q：是否必须使用 DeepSeek Harness？** 不需要。任何能访问本机 HTTP 接口的 AI、Agent 或脚本都可接入。
@@ -341,14 +357,13 @@ FileZilla 路径和自动打开开关，或打开 FileZilla 主界面。
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python -m PyInstaller tianyue_ssh_bridge.spec --clean --noconfirm
-.\dist\tianyue_ssh_bridge.exe --version
 ```
 
-产物位于 `dist\tianyue_ssh_bridge.exe`，不会被 Git 跟踪。`--version` 应打印与
-[version.py](version.py) 一致的桥接器版本和适用堡垒机版本。
+产物位于 `dist\tianyue_ssh_bridge.exe`，不会被 Git 跟踪。启动后窗口标题和底部日志区应显示
+与 [version.py](version.py) 一致的桥接器版本，且不应再出现独立的 CMD 控制台。
 构建会一并打包 Python 自带的 Tkinter（控制面板），请使用包含 Tk 的 Windows 官方 Python。
 
-CI 发布流程：推送 `v*` tag（例如 `v1.3.0-om6.0.7.0`，与 `version.py` 中的
+CI 发布流程：推送 `v*` tag（例如 `v1.4.0-om6.0.7.0`，与 `version.py` 中的
 `VERSION` 一致）→ Windows runner 安装锁定依赖 → PyInstaller 构建 →
 生成 SHA-256 → 发布 GitHub Release。`workflow_dispatch` 可用于无 tag 的手动构建验证。
 

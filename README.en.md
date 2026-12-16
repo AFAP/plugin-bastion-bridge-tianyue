@@ -20,8 +20,8 @@
 
 | Item | Current value |
 |---|---|
-| Bridge version | `1.3.0` |
-| Full version marker | `1.3.0-om6.0.7.0` |
+| Bridge version | `1.4.0` |
+| Full version marker | `1.4.0-om6.0.7.0` |
 | Supported bastion client | `OMClientPlus 6.0.7.0` |
 | Status | ✅ Verified against the upgraded client |
 
@@ -41,17 +41,19 @@ SecureCRT工具版本太低，请升级到6.X及以上版本。
 A stock PyInstaller build writes no Windows version resource, so the check reads `0.0.0.0` and the
 session never starts. [version_info.txt](version_info.txt) stamps the EXE with `9.0.0.0` to satisfy
 that gate; the bridge still speaks SSH through Paramiko, and its **real version remains the table
-above, the console banner, and `/health`**. If the client raises its minimum, only
-`version_info.txt` needs to change.
+above, the main-window log pane, and `/health`**. Therefore Windows file properties show
+`9.0.0.0` for "File version"/"Product version": this is a compatibility value and must not be
+replaced with the bridge version (for example `1.4.0`), or TianYue may reject the tool as too old.
+If the client raises its minimum, only `version_info.txt` needs to change.
 
 Confirm the running version in any of these ways:
 
-- the startup banner in the console (bridge version plus supported bastion version);
-- `tianyue_ssh_bridge.exe --version`;
+- the startup information in the main-window log pane (bridge version plus supported bastion version);
+- the bridge version in the main-window title;
 - the `version`, `bridge_version`, and `bastion` fields returned by `GET /health`.
 
 After upgrading the bastion client, use a new version number (for example
-`1.4.0-om<new client version>`) and re-verify. Do not point the current build at an unverified client.
+`1.5.0-om<new client version>`) and re-verify. Do not point the current build at an unverified client.
 
 ## 1. Problem solved
 
@@ -64,6 +66,7 @@ This project provides a single-file bridge that can be configured as TianYue's l
 3. Start an API on the local loopback interface;
 4. Let authorized AI agents or scripts execute commands, consume streaming output, and send interactive input.
 5. Show a graphical control panel for choosing the FileZilla path, toggling automatic opening, and launching local FileZilla manually.
+6. Keep everything in one window: there is no separate CMD console; logs are rendered in a dark pane at the bottom.
 
 ```text
 ┌────────────────┐ launch + args ┌──────────────────────────┐    SSH    ┌──────────────┐
@@ -82,13 +85,13 @@ This project provides a single-file bridge that can be configured as TianYue's l
 - ✅ **TianYue argument support**: observed SecureCRT session arguments plus GNU options, SSH URLs, and positional input
 - ✅ **Legacy SSH compatibility**: Paramiko 2.12.0 remains compatible with selected older gateways and devices
 - ✅ **Complete local API**: health, one-shot execution, SSE streaming, interactive input, and Socket.IO
-- ✅ **Control panel**: double-click the EXE to open the panel alone; choose the FileZilla path, toggle automatic opening, and open FileZilla manually; session details are shown at the bottom
+- ✅ **Control panel**: double-click the EXE to open the panel alone; FileZilla settings and session details share the top two-column layout, and the version sits beside the title
+- ✅ **Single window**: no separate CMD console window; runtime logs are built into the main window with colors, larger text, and a one-click expand/restore view
 - ✅ **FileZilla transfers**: opens the local FileZilla Client with the current session's tunnel endpoint and credentials (not automatic by default), and can also be opened through `POST /open_filezilla`
 - ✅ **Automatic port discovery**: defaults to `8765`, increments when busy, and writes `active_port.txt`
 - ✅ **Connection keepalive**: runs a configurable harmless command after an idle interval
-- ✅ **Readable console**: colored blocks show sanitized launch fields, connection state, commands, exit codes, and server results
 - ✅ **Dangerous-command backstop**: high-risk commands are **never sent** to the server; every entry point returns the prompt with `exit_code: 126`
-- ✅ **Secure defaults**: loopback-only binding; command/result bodies are previewed only in the live console, never in log files
+- ✅ **Secure defaults**: loopback-only binding; command/result bodies are previewed only in the main-window log pane, never in log files
 - ✅ **Automated releases**: tags trigger GitHub Actions builds, checksums, and Release publication
 
 ## 3. Repository layout
@@ -99,7 +102,8 @@ plugin-bastion-bridge-tianyue/
 ├── params.py                       # TianYue/SecureCRT argument parser
 ├── ssh_client.py                   # Paramiko SSH engine
 ├── filezilla.py                    # Local FileZilla launcher (reuses the current SFTP tunnel)
-├── panel.py                        # Graphical control panel (Tkinter)
+├── panel.py                        # Graphical control panel (Tkinter, with dark log pane)
+├── ui_log.py                       # Thread-safe GUI log capture
 ├── api_server.py                   # Flask, SSE, and Socket.IO API
 ├── command_guard.py                # Dangerous-command backstop (local, never sent)
 ├── connection.py                   # Connection data model
@@ -186,9 +190,9 @@ client version it was verified against.
 ### 5.4 Control panel and FileZilla
 
 The bridge includes a graphical control panel. When TianYue launches the bridge, the panel appears
-with the current session details at the bottom. Double-clicking `tianyue_ssh_bridge.exe` opens the
-panel alone: no SSH connection and no local API are created, and the bottom shows "not connected".
-The existing console window remains for logs and AI command previews.
+with the current session details on the right. Double-clicking `tianyue_ssh_bridge.exe` opens the
+panel alone: no SSH connection and no local API are created, and the right side shows "not connected".
+The main window also has a dark "Run log" pane at the bottom; see 5.5.
 
 - **FileZilla path**: type a path or click Browse. When empty, common install locations such as
   `C:\Program Files\FileZilla FTP Client\filezilla.exe` are probed.
@@ -209,6 +213,21 @@ The existing console window remains for logs and AI command previews.
   command line. Bridge logs and API responses are masked. Set `filezilla_include_password` to
   `false` to make FileZilla prompt for the password instead.
 
+### 5.5 Single window and run log
+
+Starting with `1.4.0`, the EXE is a windowed application and no longer opens a separate CMD console.
+Launch parameters, connection state, AI command/response previews, and Flask/Werkzeug startup and
+request logs are shown in the dark "Run log" pane at the bottom of the main window. The version sits
+beside the title, and FileZilla settings and connection details share the top two-column layout.
+The log pane keeps the console color scheme with a larger default font. "Expand log" hides the top
+settings area and increases the font; "Restore" or `Esc` returns to the normal layout. "Clear log"
+clears the on-screen text.
+
+- The visible live-log scope is still controlled by `console_log`, `console_verbose`, and
+  `console_output_limit`.
+- The rotating file log still lives at `%LOCALAPPDATA%\sshbridge\TianYueSSHBridge\logs\bridge.log`;
+  command and response bodies are shown only in the window and never written to that file.
+
 ## 6. API quick reference
 
 | Operation | Request |
@@ -226,8 +245,8 @@ The existing console window remains for logs and AI command previews.
 {
   "status": "ok",
   "connected": true,
-  "version": "1.3.0-om6.0.7.0",
-  "bridge_version": "1.3.0",
+  "version": "1.4.0-om6.0.7.0",
+  "bridge_version": "1.4.0",
   "bastion": {"client": "OMClientPlus", "version": "6.0.7.0"}
 }
 ```
@@ -263,9 +282,9 @@ automatically; advanced keys such as `filezilla_include_password` can still be s
 | `keepalive_interval_seconds` | `60` | Idle seconds before keepalive |
 | `keepalive_command` | `ls` | Must be harmless |
 | `log_level` | `INFO` | Logging level |
-| `console_log` | `true` | Show colored status, command, and response previews in the console |
-| `console_verbose` | `false` | Also show detailed INFO/DEBUG technical records in the console |
-| `console_output_limit` | `12000` | Per-command or output-field preview limit; full API responses are unaffected |
+| `console_log` | `true` | Show status, command, and response previews in the main-window log pane (legacy key name) |
+| `console_verbose` | `false` | Also show detailed INFO/DEBUG technical records in the log pane |
+| `console_output_limit` | `12000` | Per-command or output-field preview limit in the log pane; full API responses are unaffected |
 | `dangerous_command_guard_enabled` | `true` | Local dangerous-command backstop (on by default); rules live in `command_guard.py` |
 | `filezilla_auto_open` | `false` | Set to `true` when "Enable automatic opening" is checked in the panel; opens FileZilla after the SSH connection succeeds |
 | `filezilla_path` | empty | Full path to the FileZilla executable; when empty, common install locations are probed |
@@ -277,9 +296,9 @@ automatically; advanced keys such as `filezilla_include_password` can still be s
 
 Logs are stored at `%LOCALAPPDATA%\sshbridge\TianYueSSHBridge\logs\bridge.log`.
 
-The console uses `>>>` for received parameters or commands and `<<<` for server responses,
+The log pane at the bottom of the main window uses `>>>` for received parameters or commands and `<<<` for server responses,
 including source, duration, exit code, and stdout/stderr sizes. Passwords and interactive-input
-bodies remain hidden. Command and response bodies are live-console only; `bridge.log` keeps
+bodies remain hidden. Command and response bodies appear only in the window log pane; `bridge.log` keeps
 metadata such as lengths, exit codes, and connection status.
 
 | Symptom | Check |
@@ -290,7 +309,7 @@ metadata such as lengths, exit codes, and connection status.
 | `exit_code: -1` | SSH is unavailable or disconnected; run health again |
 | `exit_code: 126` | Blocked by the local dangerous-command backstop and **never sent**; ask an authorized operator to run it manually if truly needed |
 | FileZilla did not open automatically | Automatic opening is off by default; check "Enable automatic opening" in the panel, or click "Open FileZilla now" / call `POST /open_filezilla` |
-| Control panel did not appear | Check the log for a Control panel error; when Tk is unavailable the bridge falls back to console mode and keeps serving the API |
+| Control panel did not appear | Check the log for a Control panel error; when Tk is unavailable the bridge falls back to a headless API mode (log file only) |
 | FileZilla authentication fails | Confirm the TianYue tunnel allows another SFTP connection and the credentials are valid; try `filezilla_include_password: false` and enter the password manually |
 | FileZilla asks for the host key | The local tunnel exposes the target host key; confirm it belongs to the target server before accepting |
 | Antivirus warning | Verify SHA-256 and follow organizational allowlisting, or run from source |
@@ -302,7 +321,7 @@ metadata such as lengths, exit codes, and connection status.
 - Passwords remain in process memory only; arguments are redacted, and command/output bodies are never written to log files.
 - The bridge blocks some high-risk commands locally (no execution, `exit_code: 126`). This is a
   best-effort backstop, **not a sandbox**: authorization and bastion auditing remain the boundary.
-- The console can display sensitive server output. Close it after use and do not share screenshots containing business data.
+- The main-window log pane can display sensitive server output. Close the window after use and do not share screenshots containing business data.
 - The first connection automatically accepts the host key. Confirm this meets your security baseline.
 - FileZilla is not opened automatically by default. Once "Enable automatic opening" is checked, the
   session password is passed to FileZilla on its command line when connecting. Logs and API responses
@@ -317,7 +336,7 @@ metadata such as lengths, exit codes, and connection status.
 **Q: What is the default port?** `8765`. If it is busy, the bridge increments it; trust `active_port.txt`.
 
 **Q: Which TianYue versions are supported?** This build is verified against `OMClientPlus 6.0.7.0`
-(version marker `1.3.0-om6.0.7.0`); for the older `6.0.4.16603` client use the
+(version marker `1.4.0-om6.0.7.0`); for the older `6.0.4.16603` client use the
 `1.0.0-om6.0.4.16603` package. The parser implements the SecureCRT session style the client
 produces and several generic formats. Other client versions need re-verification and their own
 version marker.
@@ -329,7 +348,7 @@ need to expose a FileZilla icon; the session must allow one more SFTP connection
 
 **Q: Why is there no connection information after double-clicking the EXE?** Without TianYue arguments
 there is no session, so the bridge only opens the control panel: no SSH connection and no local API
-are created. The bottom shows "not connected"; the panel can still change FileZilla settings and open
+are created. The right side shows "not connected"; the panel can still change FileZilla settings and open
 the FileZilla main window.
 
 **Q: Is DeepSeek Harness required?** No. Any AI agent or script that can access the local HTTP API can integrate.
@@ -344,15 +363,15 @@ Local verification:
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python -m PyInstaller tianyue_ssh_bridge.spec --clean --noconfirm
-.\dist\tianyue_ssh_bridge.exe --version
 ```
 
-The result is `dist\tianyue_ssh_bridge.exe`, which Git ignores. `--version` must print the same
-bridge and bastion versions as [version.py](version.py).
+The result is `dist\tianyue_ssh_bridge.exe`, which Git ignores. Its window title and bottom log pane
+should show the bridge version from [version.py](version.py), and no separate CMD console should
+appear.
 The build also bundles Python's built-in Tkinter (for the control panel); use the official Windows
 Python distribution that includes Tk.
 
-CI flow: push a `v*` tag (for example `v1.3.0-om6.0.7.0`, matching `VERSION` in `version.py`) →
+CI flow: push a `v*` tag (for example `v1.4.0-om6.0.7.0`, matching `VERSION` in `version.py`) →
 install pinned dependencies on a Windows runner → build with PyInstaller → generate SHA-256 →
 publish a GitHub Release. `workflow_dispatch` supports a build without a tag.
 

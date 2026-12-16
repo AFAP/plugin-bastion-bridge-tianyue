@@ -5,11 +5,11 @@ passes SecureCRT-style session arguments; ``params.py`` implements that format.
 A bridge build is therefore only known-good for the client version it was
 actually verified against, so the version string carries both halves::
 
-    1.3.0-om6.0.7.0
+    1.4.0-om6.0.7.0
     └─┬─┘└─────┬─────┘
    bridge   bastion client
 
-The console banner, ``--version``, ``GET /health`` and the release tag all read
+The main-window log pane, ``GET /health`` and the release tag all read
 from this module, so a version bump or a re-target stays a one-file change.
 """
 
@@ -18,19 +18,19 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 #: Bridge version. Bump this whenever the bridge code or behaviour changes.
-BRIDGE_VERSION = "1.3.0"
+BRIDGE_VERSION = "1.4.0"
 
 #: Bastion client this build was verified against.
 BASTION_CLIENT_NAME = "OMClientPlus"
 BASTION_CLIENT_VERSION = "6.0.7.0"
 
-#: Support statement shown on the console and repeated in the documentation.
+#: Support statement shown in the main-window log pane and repeated in the documentation.
 BASTION_CLIENT_STATUS = "已验证稳定运行"
 
-#: ``OMClientPlus 6.0.7.0`` — for prose and console output.
+#: ``OMClientPlus 6.0.7.0`` — for prose and log output.
 BASTION_TARGET = f"{BASTION_CLIENT_NAME} {BASTION_CLIENT_VERSION}"
 
-#: Full version marker, e.g. ``1.3.0-om6.0.7.0``.
+#: Full version marker, e.g. ``1.4.0-om6.0.7.0``.
 VERSION = f"{BRIDGE_VERSION}-om{BASTION_CLIENT_VERSION}"
 
 # 备注（2026-10-31）：1.1.0 = 危险操作兜底（command_guard.py）+ 执行通道修复——
@@ -45,6 +45,9 @@ VERSION = f"{BRIDGE_VERSION}-om{BASTION_CLIENT_VERSION}"
 # 备注（2026-12-16）：1.3.0 = 新增可单独打开的图形化控制面板（panel.py），
 # 面板内选择 FileZilla 路径、设置是否自动打开、手动打开，以及展示连接信息；
 # 双击 EXE / 无参数启动时只打开面板，不建立 SSH 和本地 API。
+#
+# 备注（2026-12-16）：1.4.0 = 改为窗口化 EXE（取消独立 CMD 控制台），
+# 主窗口底部新增黑色日志区，捕获启动日志、AI 指令日志与 Flask/Werkzeug 输出。
 
 
 def version_lines() -> List[str]:

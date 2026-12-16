@@ -88,6 +88,36 @@ class ConsoleDisplayTests(unittest.TestCase):
         self.assertFalse(logger._ConsoleVisibilityFilter(verbose=False).filter(normal))
         self.assertTrue(logger._ConsoleVisibilityFilter(verbose=True).filter(normal))
 
+    def test_forced_console_colors_emit_ansi(self):
+        root = logging.getLogger(logger.APP_NAME)
+        original_handlers = list(root.handlers)
+        original_level = root.level
+        for handler in original_handlers:
+            root.removeHandler(handler)
+
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                log_path = Path(temp_dir) / "bridge.log"
+                console_stream = io.StringIO()
+                with patch.object(logger, "get_log_path", return_value=log_path), patch.object(
+                    logger.sys, "stderr", console_stream
+                ):
+                    logger.setup_logging(
+                        level=logging.INFO, console=True, console_colors=True
+                    )
+                    logger.log_console(">>> colored-sample")
+                    for handler in list(root.handlers):
+                        handler.flush()
+                        handler.close()
+                        root.removeHandler(handler)
+
+                self.assertIn("\x1b[96m", console_stream.getvalue())
+                self.assertIn(">>> colored-sample", console_stream.getvalue())
+        finally:
+            root.setLevel(original_level)
+            for handler in original_handlers:
+                root.addHandler(handler)
+
     def test_preview_escapes_terminal_controls(self):
         preview, truncated = api_server._preview_text("\x1b[2Jhello\x00", 100)
         self.assertFalse(truncated)

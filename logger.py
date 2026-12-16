@@ -147,6 +147,7 @@ def setup_logging(
     backup_count: int = 3,
     console: bool = True,
     console_verbose: bool = False,
+    console_colors: Optional[bool] = None,
 ) -> logging.Logger:
     """Configure the root application logger.
 
@@ -159,6 +160,8 @@ def setup_logging(
             console clean.
         console_verbose: Show routine technical INFO/DEBUG records in addition
             to the readable live blocks and warnings/errors.
+        console_colors: Force ANSI colors on or off for the live handler.
+            ``None`` auto-detects a real Windows terminal.
 
     Returns:
         The configured root logger for the application.
@@ -199,7 +202,11 @@ def setup_logging(
             _ConsoleFormatter(
                 fmt="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
                 datefmt="%Y-%m-%d %H:%M:%S",
-                use_colors=_enable_ansi_colors(),
+                use_colors=(
+                    _enable_ansi_colors()
+                    if console_colors is None
+                    else console_colors
+                ),
             )
         )
         root_logger.addHandler(console_handler)

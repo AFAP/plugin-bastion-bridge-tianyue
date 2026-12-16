@@ -13,6 +13,7 @@ main thread.  This module only touches Tk from the thread that created it.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -28,9 +29,33 @@ from filezilla import (
     open_filezilla_client,
 )
 from logger import get_logger
+from ui_log import get_log_bus
 from version import BRIDGE_VERSION, VERSION
 
 logger = get_logger(__name__)
+
+_LOG_FONT_FAMILY = "Consolas"
+_LOG_FONT_SIZE = 11
+_LOG_FONT_SIZE_EXPANDED = 13
+_ANSI_SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
+_ANSI_FG_COLORS: Dict[int, str] = {
+    30: "#7d8590",
+    31: "#ff7b72",
+    32: "#7ee787",
+    33: "#f2cc60",
+    34: "#79c0ff",
+    35: "#d2a8ff",
+    36: "#56d4dd",
+    37: "#e6edf3",
+    90: "#8b949e",
+    91: "#ff7b72",
+    92: "#7ee787",
+    93: "#f2cc60",
+    94: "#79c0ff",
+    95: "#d2a8ff",
+    96: "#56d4dd",
+    97: "#ffffff",
+}
 
 
 def connection_rows(
@@ -87,10 +112,16 @@ class ControlPanel:
         self.config_path = config_path
         self._closed = False
         self._poll_after_id: Optional[str] = None
+        self._log_after_id: Optional[str] = None
         self._raise_after_id: Optional[str] = None
         self._topmost_after_id: Optional[str] = None
         self._status_var: Optional[tk.StringVar] = None
         self._status_label: Optional[ttk.Label] = None
+        self._log_expanded = False
+        self._log_fg_code: Optional[int] = None
+        self._log_bold = False
+        self._log_underline = False
+        self._connection_value_labels: List[ttk.Label] = []
 
         configured_path = "" if self._config_values.get("filezilla_path") is None else str(
             self._config_values.get("filezilla_path")
@@ -111,7 +142,9 @@ class ControlPanel:
         family = "Microsoft YaHei UI" if os.name == "nt" else "TkDefaultFont"
         style = ttk.Style(self.root)
         style.configure("Title.TLabel", font=(family, 13, "bold"))
-        style.configure("Subtitle.TLabel", foreground="#666666")
+        style.configure(
+            "Version.TLabel", foreground="#666666", font=(family, 10)
+        )
         style.configure("Hint.TLabel", foreground="#666666")
         style.configure("Error.TLabel", foreground="#b00020")
         style.configure("Success.TLabel", foreground="#1b7f3b")
@@ -119,37 +152,53 @@ class ControlPanel:
     def _build_ui(self) -> None:
         self.root.title(self._window_title())
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.geometry(self._centered_geometry(760, 560))
-        self.root.minsize(680, 500)
+        self.root.geometry(self._initial_geometry())
+        self.root.minsize(900, 620)
+        self.root.bind("<Escape>", self._on_escape_key)
 
-        container = ttk.Frame(self.root, padding=16)
-        container.pack(fill="both", expand=True)
+        self.container = ttk.Frame(self.root, padding=12)
+        self.container.pack(fill="both", expand=True)
+        self.container.columnconfigure(0, weight=1)
+        self.container.rowconfigure(2, weight=1)
 
-        header = ttk.Frame(container)
-        header.pack(fill="x")
-        ttk.Label(header, text="天玥堡垒机 SSH 桥接器", style="Title.TLabel").pack(
-            anchor="w"
+        self.header_frame = ttk.Frame(self.container)
+        self.header_frame.grid(row=0, column=0, sticky="ew")
+        ttk.Label(
+            self.header_frame, text="天玥堡垒机 SSH 桥接器", style="Title.TLabel"
+        ).pack(side="left")
+        ttk.Label(
+            self.header_frame, text=VERSION, style="Version.TLabel"
+        ).pack(side="left", padx=(12, 0), pady=(4, 0))
+
+        self.controls_frame = ttk.Frame(self.container)
+        self.controls_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        self.controls_frame.columnconfigure(0, weight=3, minsize=500)
+        self.controls_frame.columnconfigure(1, weight=2, minsize=300)
+        self._build_filezilla_frame(self.controls_frame)
+
+        self.connection_frame = ttk.LabelFrame(
+            self.controls_frame, text="连接信息", padding=8
         )
-        ttk.Label(header, text=f"版本 {VERSION}", style="Subtitle.TLabel").pack(
-            anchor="w", pady=(2, 0)
-        )
-
-        self._build_filezilla_frame(container)
-
-        self.connection_frame = ttk.LabelFrame(container, text="连接信息", padding=12)
-        self.connection_frame.pack(side="bottom", fill="x", pady=(16, 0))
+        self.connection_frame.grid(row=0, column=1, sticky="nsew")
         self._build_connection_info()
+        self.connection_frame.bind(
+            "<Configure>", self._on_connection_frame_configure
+        )
+        self._build_log_frame(self.container)
 
-    def _centered_geometry(self, width: int, height: int) -> str:
+    def _initial_geometry(self) -> str:
         screen_width = self.root.winfo_screenwidth()
         screen_height = self.root.winfo_screenheight()
+        width = min(1080, max(900, screen_width - 100))
+        height = min(860, max(620, screen_height - 160))
         left = max((screen_width - width) // 2, 0)
         top = max((screen_height - height) // 2, 0)
         return f"{width}x{height}+{left}+{top}"
 
     def _build_filezilla_frame(self, parent: tk.Misc) -> None:
-        frame = ttk.LabelFrame(parent, text="FileZilla 文件传输", padding=12)
-        frame.pack(fill="x", pady=(16, 0))
+        frame = ttk.LabelFrame(parent, text="FileZilla 文件传输", padding=8)
+        self.filezilla_frame = frame
+        frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         frame.columnconfigure(1, weight=1)
 
         ttk.Label(frame, text="FileZilla 路径").grid(
@@ -167,11 +216,11 @@ class ControlPanel:
             frame,
             textvariable=self.path_hint_var,
             style="Hint.TLabel",
-            wraplength=560,
+            wraplength=420,
             justify="left",
         )
         self.path_hint_label.grid(
-            row=1, column=1, columnspan=2, sticky="w", pady=(4, 0)
+            row=1, column=1, columnspan=2, sticky="w", pady=(2, 0)
         )
 
         self.auto_open_var = tk.BooleanVar(value=self._auto_open_value)
@@ -180,10 +229,10 @@ class ControlPanel:
             text="启用自动打开（SSH 建连成功后）",
             variable=self.auto_open_var,
             command=self._on_auto_open_toggled,
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         action_frame = ttk.Frame(frame)
-        action_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(12, 0))
+        action_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         action_frame.columnconfigure(1, weight=1)
         ttk.Button(
             action_frame,
@@ -206,27 +255,46 @@ class ControlPanel:
             style="Hint.TLabel",
         )
         self.settings_status_label.grid(
-            row=4, column=0, columnspan=3, sticky="w", pady=(10, 0)
+            row=4, column=0, columnspan=3, sticky="w", pady=(6, 0)
         )
 
         self.path_entry.bind("<FocusOut>", self._on_path_focus_out)
         self.path_entry.bind("<Return>", self._on_path_focus_out)
+        frame.bind("<Configure>", self._on_filezilla_frame_configure)
         self._refresh_path_hint()
         self._refresh_launch_hint()
+
+    def _on_filezilla_frame_configure(self, event: tk.Event) -> None:
+        wrap = max(160, event.width - 28)
+        self.path_hint_label.configure(wraplength=wrap)
+        self.settings_status_label.configure(wraplength=wrap)
+
+    def _on_connection_frame_configure(self, event: tk.Event) -> None:
+        wrap = max(100, event.width - 96)
+        for label in self._connection_value_labels:
+            try:
+                label.configure(wraplength=wrap)
+            except tk.TclError:
+                pass
 
     def _build_connection_info(self) -> None:
         for child in self.connection_frame.winfo_children():
             child.destroy()
+        self._connection_value_labels = []
+        self._status_var = None
+        self._status_label = None
 
         if self.params is None:
-            ttk.Label(
+            label = ttk.Label(
                 self.connection_frame,
                 text="未连接（单独打开）。要使用当前会话打开 FileZilla，"
                 "请在天玥中点击 SSH 资源。",
                 style="Hint.TLabel",
-                wraplength=680,
+                wraplength=300,
                 justify="left",
-            ).pack(anchor="w")
+            )
+            label.pack(anchor="w")
+            self._connection_value_labels.append(label)
             return
 
         grid = ttk.Frame(self.connection_frame)
@@ -239,8 +307,8 @@ class ControlPanel:
                 row=row_index,
                 column=0,
                 sticky="nw",
-                padx=(0, 16),
-                pady=2,
+                padx=(0, 10),
+                pady=1,
             )
             if label == "状态":
                 self._status_var = tk.StringVar(value=value)
@@ -250,15 +318,194 @@ class ControlPanel:
                     style="Success.TLabel" if self._connected else "Error.TLabel",
                 )
                 self._status_label.grid(
-                    row=row_index, column=1, sticky="w", pady=2
+                    row=row_index, column=1, sticky="w", pady=1
                 )
+                self._connection_value_labels.append(self._status_label)
             else:
-                ttk.Label(
+                value_label = ttk.Label(
                     grid,
                     text=value,
-                    wraplength=560,
+                    wraplength=300,
                     justify="left",
-                ).grid(row=row_index, column=1, sticky="w", pady=2)
+                )
+                value_label.grid(
+                    row=row_index, column=1, sticky="w", pady=1
+                )
+                self._connection_value_labels.append(value_label)
+
+    def _build_log_frame(self, parent: tk.Misc) -> None:
+        frame = ttk.LabelFrame(parent, text="运行日志", padding=8)
+        self.log_frame = frame
+        frame.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
+
+        toolbar = ttk.Frame(frame)
+        toolbar.pack(fill="x", pady=(0, 6))
+        self.log_hint_label = ttk.Label(
+            toolbar,
+            text="桥接器日志与 AI 指令预览（仅显示在本机窗口）",
+            style="Hint.TLabel",
+        )
+        self.log_hint_label.pack(side="left")
+        buttons = ttk.Frame(toolbar)
+        buttons.pack(side="right")
+        self.expand_log_button = ttk.Button(
+            buttons, text="放大日志", command=self._toggle_log_expand
+        )
+        self.expand_log_button.pack(side="left", padx=(0, 6))
+        ttk.Button(buttons, text="清空日志", command=self._clear_log).pack(
+            side="left"
+        )
+
+        body = ttk.Frame(frame)
+        body.pack(fill="both", expand=True)
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+
+        self.log_text = tk.Text(
+            body,
+            height=12,
+            wrap="word",
+            state="disabled",
+            bg="#0b0f14",
+            fg="#e6edf3",
+            insertbackground="#e6edf3",
+            selectbackground="#264f78",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            font=(_LOG_FONT_FAMILY, _LOG_FONT_SIZE),
+            padx=10,
+            pady=8,
+        )
+        self.log_text.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(
+            body, orient="vertical", command=self.log_text.yview
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+        self._configure_log_tags()
+        self.log_bus = get_log_bus()
+
+    # ------------------------------------------------------------------
+    # Log pane
+    # ------------------------------------------------------------------
+    def _configure_log_tags(self) -> None:
+        for code, color in _ANSI_FG_COLORS.items():
+            self.log_text.tag_configure(f"log_fg_{code}", foreground=color)
+        self.log_text.tag_configure("log_underline", underline=True)
+        self._update_log_font_tags()
+
+    def _update_log_font_tags(self) -> None:
+        size = _LOG_FONT_SIZE_EXPANDED if self._log_expanded else _LOG_FONT_SIZE
+        self.log_text.configure(font=(_LOG_FONT_FAMILY, size))
+        self.log_text.tag_configure(
+            "log_bold", font=(_LOG_FONT_FAMILY, size, "bold")
+        )
+
+    def _reset_log_style(self) -> None:
+        self._log_fg_code = None
+        self._log_bold = False
+        self._log_underline = False
+
+    def _apply_sgr(self, params: str) -> None:
+        codes = (
+            [int(part) if part else 0 for part in params.split(";")]
+            if params
+            else [0]
+        )
+        index = 0
+        while index < len(codes):
+            code = codes[index]
+            if code == 0:
+                self._reset_log_style()
+            elif code == 1:
+                self._log_bold = True
+            elif code == 4:
+                self._log_underline = True
+            elif code == 22:
+                self._log_bold = False
+            elif code == 24:
+                self._log_underline = False
+            elif code == 39:
+                self._log_fg_code = None
+            elif code in _ANSI_FG_COLORS:
+                self._log_fg_code = code
+            elif code in (38, 48):
+                # Extended colors are not used by the bridge; skip their args.
+                if index + 1 < len(codes):
+                    mode = codes[index + 1]
+                    index += 2 if mode == 5 else 4 if mode == 2 else 1
+            index += 1
+
+    def _insert_log_segment(self, text: str) -> None:
+        if not text:
+            return
+        tags: List[str] = []
+        if self._log_fg_code is not None:
+            tags.append(f"log_fg_{self._log_fg_code}")
+        if self._log_bold:
+            tags.append("log_bold")
+        if self._log_underline:
+            tags.append("log_underline")
+        if tags:
+            self.log_text.insert("end", text, tuple(tags))
+        else:
+            self.log_text.insert("end", text)
+
+    def _append_log_text(self, text: str) -> None:
+        position = 0
+        for match in _ANSI_SGR_RE.finditer(text):
+            if match.start() > position:
+                self._insert_log_segment(text[position : match.start()])
+            self._apply_sgr(match.group(1))
+            position = match.end()
+        if position < len(text):
+            self._insert_log_segment(text[position:])
+
+    def _drain_logs(self) -> None:
+        if self._closed:
+            return
+        text = self.log_bus.drain()
+        if text:
+            at_bottom = self.log_text.yview()[1] >= 0.999
+            self.log_text.configure(state="normal")
+            self._append_log_text(text)
+            end_line = int(self.log_text.index("end-1c").split(".", 1)[0])
+            if end_line > 4000:
+                remove_count = end_line - 3000
+                self.log_text.delete("1.0", f"{remove_count + 1}.0")
+            self.log_text.configure(state="disabled")
+            if at_bottom:
+                self.log_text.see("end")
+        self._log_after_id = self.root.after(120, self._drain_logs)
+
+    def _clear_log(self) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.configure(state="disabled")
+        self._reset_log_style()
+
+    def _toggle_log_expand(self) -> None:
+        self._log_expanded = not self._log_expanded
+        if self._log_expanded:
+            self.header_frame.grid_remove()
+            self.controls_frame.grid_remove()
+            self.expand_log_button.configure(text="还原")
+            self.log_hint_label.configure(text="日志放大模式（按 Esc 还原）")
+        else:
+            self.header_frame.grid()
+            self.controls_frame.grid()
+            self.expand_log_button.configure(text="放大日志")
+            self.log_hint_label.configure(
+                text="桥接器日志与 AI 指令预览（仅显示在本机窗口）"
+            )
+        self._update_log_font_tags()
+
+    def _on_escape_key(self, _event: Any = None) -> Optional[str]:
+        if self._log_expanded:
+            self._toggle_log_expand()
+            return "break"
+        return None
 
     # ------------------------------------------------------------------
     # FileZilla controls
@@ -475,6 +722,7 @@ class ControlPanel:
         self._closed = True
         for after_id in (
             self._poll_after_id,
+            self._log_after_id,
             self._raise_after_id,
             self._topmost_after_id,
         ):
@@ -488,6 +736,7 @@ class ControlPanel:
     def run(self) -> None:
         """Show the window and block until it is closed."""
         self._raise_after_id = self.root.after(120, self._bring_to_front)
+        self._log_after_id = self.root.after(80, self._drain_logs)
         if self._connection_check is not None:
             self._poll_after_id = self.root.after(2000, self._poll_connection)
         self.root.mainloop()

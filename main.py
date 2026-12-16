@@ -16,6 +16,7 @@ to explain what happened.
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import sys
@@ -56,6 +57,7 @@ from version import (
     version_lines,
 )
 from api_server import start_api
+import ui_log
 
 
 # Default configuration values.  These are overridden by %LOCALAPPDATA%\sshbridge\TianYueSSHBridge\config.json.
@@ -165,7 +167,7 @@ def _sanitize_diagnostics(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _display_value(value: Any) -> str:
-    """Format a value for the live console without exposing credentials."""
+    """Format a value for the live log pane without exposing credentials."""
     if value is None or value == "" or value == {} or value == []:
         return "（未提供）"
     if isinstance(value, (dict, list)):
@@ -173,11 +175,155 @@ def _display_value(value: Any) -> str:
     return str(value)
 
 
+def _version_text() -> str:
+    lines = ["天玥堡垒机 SSH 桥接器"]
+    lines.extend(f"    {line}" for line in version_lines())
+    return "\n".join(lines) + "\n"
+
+
+def _ancestor_process_ids(limit: int = 16) -> List[int]:
+    """Return this process's ancestor PIDs on Windows, nearest first."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _ProcessEntry32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(_ProcessEntry32W),
+        ]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = kernel32.Process32FirstW.argtypes
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+        invalid = ctypes.c_void_p(-1).value
+        if not snapshot or snapshot == invalid:
+            return []
+
+        parents: Dict[int, int] = {}
+        entry = _ProcessEntry32W()
+        entry.dwSize = ctypes.sizeof(_ProcessEntry32W)
+        try:
+            if kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+                while True:
+                    pid = int(entry.th32ProcessID)
+                    parents[pid] = int(entry.th32ParentProcessID)
+                    if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                        break
+        finally:
+            kernel32.CloseHandle(snapshot)
+
+        ancestors: List[int] = []
+        seen = {os.getpid()}
+        pid = os.getpid()
+        for _ in range(limit):
+            parent = parents.get(pid, 0)
+            if not parent or parent in seen:
+                break
+            seen.add(parent)
+            ancestors.append(parent)
+            pid = parent
+        return ancestors
+    except Exception:
+        return []
+
+
+def _write_version_to_parent_console(text: str) -> bool:
+    """Best-effort Unicode output for a windowed build started from a shell."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.AttachConsole.argtypes = [wintypes.DWORD]
+        kernel32.AttachConsole.restype = wintypes.BOOL
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        kernel32.WriteConsoleW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        kernel32.WriteConsoleW.restype = wintypes.BOOL
+
+        # A one-file PyInstaller windowed build has a bootloader parent with
+        # no console.  Walk up the parent chain so a terminal ancestor can
+        # still receive ``--version`` output.
+        candidates = _ancestor_process_ids() or [0xFFFFFFFF]
+        for candidate in candidates:
+            if not kernel32.AttachConsole(candidate):
+                continue
+            try:
+                handle = kernel32.CreateFileW(
+                    "CONOUT$", 0x40000000, 0x00000002, None, 3, 0, None
+                )
+                invalid = ctypes.c_void_p(-1).value
+                if not handle or handle == invalid:
+                    continue
+                written = wintypes.DWORD(0)
+                try:
+                    if kernel32.WriteConsoleW(
+                        handle, text, len(text), ctypes.byref(written), None
+                    ):
+                        return True
+                finally:
+                    kernel32.CloseHandle(handle)
+            finally:
+                kernel32.FreeConsole()
+        return False
+    except Exception:
+        return False
+
+
 def print_version() -> None:
     """Print the version marker used by ``--version`` and support tickets."""
-    print("天玥堡垒机 SSH 桥接器")
-    for line in version_lines():
-        print(f"    {line}")
+    text = _version_text()
+    stream = sys.stdout
+    if stream is not None:
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+        try:
+            stream.write(text)
+            stream.flush()
+            return
+        except Exception:
+            pass
+    _write_version_to_parent_console(text)
 
 
 def _display_startup(argv: List[str], guard_enabled: bool = True) -> None:
@@ -354,25 +500,8 @@ def _run_api_server(**kwargs: Any) -> None:
         logger.exception("API server exited with error: %s", exc)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    """Application entry point."""
-    if argv is None:
-        argv = sys.argv[1:]
-
-    # Ensure stdout/stderr are UTF-8 on Windows so Chinese log messages render.
-    if sys.platform == "win32":
-        try:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-        except AttributeError:
-            pass
-
-    # ``--version``/``-V`` is a local support affordance: answer it and exit
-    # without touching config, logging, or the SSH connection.
-    if len(argv) == 1 and argv[0] in VERSION_FLAGS:
-        print_version()
-        return 0
-
+def _run(argv: List[str]) -> int:
+    """Run the bridge/panel after the console-mode early exits."""
     # Load config before setting up logging because it may contain log_level.
     user_config = load_config()
     config = merge_config(user_config)
@@ -384,6 +513,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         backup_count=int(config.get("log_backup_count", 5)),
         console=bool(config.get("console_log", True)),
         console_verbose=bool(config.get("console_verbose", False)),
+        console_colors=True,
     )
     global logger
     logger = get_logger(__name__)
@@ -523,8 +653,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     }
     try:
         from panel import ControlPanel
-    except Exception as exc:  # noqa: BLE001 - console mode remains usable
-        logger.warning("Control panel unavailable; using console mode: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - headless API fallback remains usable
+        logger.warning("Control panel unavailable; using headless API mode: %s", exc)
         ControlPanel = None  # type: ignore[assignment]
 
     try:
@@ -549,11 +679,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.exception("Control panel could not start: %s", exc)
-                log_console("! 控制面板启动失败，改用控制台模式 | %s", exc, level=30)
+                log_console("! 控制面板启动失败，改用无界面 API 模式 | %s", exc, level=30)
                 panel = None
 
         if panel is None:
-            # Legacy/fallback mode: the API server blocks the main thread.
+            # Fallback mode: without a GUI, the API server blocks the main thread.
             start_api(**api_kwargs)
         else:
             # The API owns a background thread while Tk owns the main thread.
@@ -579,6 +709,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         log_console("! 天玥桥接器已停止", level=30)
 
     return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Application entry point."""
+    if argv is None:
+        argv = sys.argv[1:]
+
+    # ``--version``/``-V`` is answered before GUI capture; a windowed build
+    # writes to its parent console when one is available.
+    if len(argv) == 1 and argv[0] in VERSION_FLAGS:
+        print_version()
+        return 0
+
+    with ui_log.capture_console():
+        return _run(argv)
 
 
 if __name__ == "__main__":

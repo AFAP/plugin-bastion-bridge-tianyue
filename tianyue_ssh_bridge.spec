@@ -7,8 +7,8 @@ Windows executable file. It assumes the following source modules are present
 in the same directory:
 
     connection.py, params.py, config.py, logger.py, version.py,
-    command_guard.py, ssh_client.py, filezilla.py, panel.py, api_server.py,
-    main.py, requirements.txt
+    command_guard.py, ssh_client.py, filezilla.py, panel.py, ui_log.py,
+    api_server.py, main.py, requirements.txt
 
 The output filename is intentionally ASCII (tianyue_ssh_bridge.exe) to avoid
 batch-file and command-line encoding issues on Windows. Users may rename the
@@ -48,6 +48,7 @@ analysis = Analysis(
         "engineio.async_drivers.threading",
         # Control panel (Tk is imported lazily from main)
         "panel",
+        "ui_log",
         "tkinter",
         "tkinter.ttk",
         "tkinter.filedialog",
@@ -110,10 +111,11 @@ exe = EXE(
     # "SecureCRT" tool that reports a file version below 6.X, and an unstamped
     # PyInstaller EXE reports nothing at all.  See version_info.txt.
     version="version_info.txt",
-    # Console=True keeps a visible console window. This is useful for
-    # diagnostics while the gateway launches the EXE. Logs are also written
-    # to %LOCALAPPDATA%\sshbridge\TianYueSSHBridge\logs\bridge.log.
-    console=True,
+    # Windowed build: there is no separate CMD window.  main.py captures
+    # stdout/stderr (including Flask/Werkzeug output) and renders it in the
+    # dark log pane at the bottom of the control panel.  Logs are still
+    # written to %LOCALAPPDATA%\sshbridge\TianYueSSHBridge\logs\bridge.log.
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

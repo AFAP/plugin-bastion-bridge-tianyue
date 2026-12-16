@@ -52,6 +52,38 @@ class ConnectionRowsTests(unittest.TestCase):
         self.assertEqual("127.0.0.1", rows["目标服务器"])
 
 
+class LogAnsiStateTests(unittest.TestCase):
+    def _stub(self):
+        stub = panel.ControlPanel.__new__(panel.ControlPanel)
+        stub._log_fg_code = None
+        stub._log_bold = False
+        stub._log_underline = False
+        return stub
+
+    def test_sgr_colors_and_styles_apply_and_reset(self):
+        stub = self._stub()
+
+        stub._apply_sgr("1;96")
+        self.assertEqual(96, stub._log_fg_code)
+        self.assertTrue(stub._log_bold)
+        self.assertFalse(stub._log_underline)
+
+        stub._apply_sgr("4")
+        self.assertTrue(stub._log_underline)
+
+        stub._apply_sgr("0")
+        self.assertIsNone(stub._log_fg_code)
+        self.assertFalse(stub._log_bold)
+        self.assertFalse(stub._log_underline)
+
+    def test_extended_sgr_is_ignored(self):
+        stub = self._stub()
+
+        stub._apply_sgr("38;5;208;39")
+
+        self.assertIsNone(stub._log_fg_code)
+
+
 class ConfigUpdateTests(unittest.TestCase):
     def test_update_only_touches_requested_keys(self):
         with tempfile.TemporaryDirectory() as temp:
